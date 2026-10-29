@@ -1,0 +1,21 @@
+{
+  "name": "meshcore-timesync",
+  "version": "1.0.0",
+  "description": "Clock sync for MeshCore repeaters from signed zero-hop adverts of NTP/GPS-synced repeaters, with its CLI",
+  "keywords": "meshcore, lora, repeater, time, clock, sync",
+  "repository": {
+    "type": "git",
+    "url": "https://git.moe.engineer/meshcore-dev/meshcore-timesync.git"
+  },
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "export": {
+    "exclude": [".meshcore", "test"]
+  },
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "flags": ["-I$PROJECT_SRC_DIR"]
+  }
+}
