@@ -55,6 +55,8 @@ bool TimeSync::isTrusted(const uint8_t* pub_key) const {
 
 // A source's adverts carry increasing timestamps: an older or repeated one is a replay (an old advert
 // sent again, which the signature doesn't stop). Remembered in RAM only, the oldest source makes room.
+// Known limit, left as is (rare): a source whose own clock ran ahead and was then corrected back looks
+// like a replay and is ignored until its time passes the remembered one; a reboot of this node clears it.
 bool TimeSync::checkNotReplayed(const uint8_t* pub_key, uint32_t timestamp, uint32_t now_ms) {
   Source* slot = NULL;
   for (int i = 0; i < MAX_SOURCES; i++) {

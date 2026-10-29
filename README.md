@@ -14,6 +14,8 @@ A neighbour's advert is taken when all of these hold:
 
 The clock then moves forwards or backwards. Unlike `clock sync`, it may go back, so a clock stuck in the future returns.
 
+Known limit: if a source's own clock ran ahead (bad NTP answer, GPS date before a fix) and was then corrected back, its newer adverts look like replays, and this node ignores that source until the source's time passes the remembered one. Other sources still work; a reboot of this node forgets the remembered times. Left as is, since it is rare; a fix would be to forget a source after a day.
+
 A source with `advert.interval 0` sends no periodic zero-hop adverts, so `dailyAdvertDue()` asks the firmware for one a day.
 
 ## Plugging it in
