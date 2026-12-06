@@ -1,6 +1,6 @@
 {
   "name": "meshcore-timesync",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Clock sync for MeshCore repeaters from signed zero-hop adverts of NTP/GPS-synced repeaters, with its CLI",
   "keywords": "meshcore, lora, repeater, time, clock, sync",
   "repository": {

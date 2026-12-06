@@ -28,8 +28,17 @@ void TimeSync::reset() {
   memset(last_source, 0, sizeof(last_source));
   last_delta = 0;
   last_applied_ms = 0;
-  _next_daily_advert = 0;
-  _daily_advert_armed = false;
+  _last_daily_advert = 0;
+  _daily_advert_sent = false;
+}
+
+bool TimeSync::validPrefs(const Prefs& prefs) {
+  if (prefs.magic != TIMESYNC_PREFS_MAGIC || prefs.enabled > 1) return false;
+  for (int i = 0; i < MAX_TRUSTED; i++) {
+    uint8_t len = prefs.trusted[i].len;
+    if (len != 0 && (len < TRUST_PREFIX_MIN || len > TRUST_PREFIX_MAX)) return false;
+  }
+  return true;
 }
 
 uint16_t TimeSync::advertFeat1(ClockSource own) const {
@@ -104,21 +113,25 @@ Verdict TimeSync::onAdvert(const mesh::Packet* packet, const uint8_t* pub_key, u
   if (diff <= MIN_STEP_SECS) return SKIP_CLOSE;
 
   rtc.setCurrentTime(timestamp);   // backwards too: a clock in the future must come back
-  last_delta = timestamp > local ? (int32_t)diff : -(int32_t)diff;
+  int32_t moved = diff > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)diff;
+  last_delta = timestamp > local ? moved : -moved;
   memcpy(last_source, pub_key, sizeof(last_source));
   last_applied_ms = now_ms;
   applied_count++;
   return APPLIED;
 }
 
+// At most one a day, however often the conditions drop out and come back (a GPS fix that comes and
+// goes): the first one goes out at once only if a day has passed since the last.
 bool TimeSync::dailyAdvertDue(uint32_t now_ms, ClockSource own, bool periodic_adverts) {
+  bool day_passed = !_daily_advert_sent || now_ms - _last_daily_advert >= DAILY_ADVERT_MS;
   if (!_prefs.enabled || own == CLOCK_NONE || periodic_adverts) {
-    _daily_advert_armed = false;   // the next time it applies, the first advert goes out at once
+    if (day_passed) _daily_advert_sent = false;   // forget it before millis() wraps past it
     return false;
   }
-  if (_daily_advert_armed && (int32_t)(now_ms - _next_daily_advert) < 0) return false;
-  _daily_advert_armed = true;
-  _next_daily_advert = now_ms + DAILY_ADVERT_MS;
+  if (!day_passed) return false;
+  _daily_advert_sent = true;
+  _last_daily_advert = now_ms;
   return true;
 }
 

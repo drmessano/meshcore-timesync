@@ -16,13 +16,19 @@ The clock then moves forwards or backwards. Unlike `clock sync`, it may go back,
 
 Known limit: if a source's own clock ran ahead (bad NTP answer, GPS date before a fix) and was then corrected back, its newer adverts look like replays, and this node ignores that source until the source's time passes the remembered one. Other sources still work; a reboot of this node forgets the remembered times. Left as is, since it is rare; a fix would be to forget a source after a day.
 
-A source with `advert.interval 0` sends no periodic zero-hop adverts, so `dailyAdvertDue()` asks the firmware for one a day.
+Known limit: with an empty trust list any device in range can make itself a source (a new key and an advert with the flag), so it can move the clock anywhere in 2025..2050. Fill the trust list where that matters.
+
+Known limit: the replay check remembers the last 8 sources in RAM only. After a reboot, or when 8 other sources have pushed a source out, an old recorded advert of that source is taken once.
+
+Known limit: MeshCore's `getCurrentTimeUnique()` (ACKs, CLI and login replies) never goes back by itself. After a backward step its timestamps stay ahead of the clock and count up from the old value until the node reboots.
+
+A source with `advert.interval 0` sends no periodic zero-hop adverts, so `dailyAdvertDue()` asks the firmware for one a day, and no more often when the conditions come and go.
 
 ## Plugging it in
 
 ```ini
 lib_deps =
-  https://git.moe.engineer/meshcore-dev/meshcore-timesync.git#v1.0.0
+  https://git.moe.engineer/meshcore-dev/meshcore-timesync.git#v1.0.1
 ```
 
 The library includes MeshCore's core headers (`Packet.h`, `MeshCore.h`, `helpers/...`) from the firmware's `src` (`-I$PROJECT_SRC_DIR`).
@@ -53,11 +59,11 @@ timesync::FSTimeSync time_sync;
 
 ## Files
 
-`/timesync_prefs` holds the `Prefs` struct (magic `TSY1`). A missing file means the defaults: on, trust any.
+`/timesync_prefs` holds the `Prefs` struct (magic `TSY1`). A missing or damaged file means the defaults: on, trust any.
 
 ## Tests
 
 ```sh
-test/fetch-meshcore.sh          # MeshCore core sources into .meshcore (MESHCORE_REF, default repeater-v1.18.0)
+test/fetch-meshcore.sh          # MeshCore core sources into .meshcore (MESHCORE_REF, default repeater-v1.19.0)
 pio test -e native
 ```

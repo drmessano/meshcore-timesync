@@ -85,6 +85,8 @@ public:
   bool handleCommand(const char* command, char* reply, ClockSource own, uint32_t now_ms);
 
   Prefs& getPrefs() { return _prefs; }
+  /** \returns  true if 'prefs' (read from flash) is ours and sane: magic, enabled 0/1, prefix lengths */
+  static bool validPrefs(const Prefs& prefs);
   int countTrusted() const;
   bool isTrusted(const uint8_t* pub_key) const;
   /** \brief  replaces the trust list from "none" or "<hex>[,<hex>...]"; false (list unchanged) on bad input */
@@ -111,8 +113,8 @@ private:
 
   Prefs _prefs;
   Source _sources[MAX_SOURCES];
-  uint32_t _next_daily_advert;
-  bool _daily_advert_armed;
+  uint32_t _last_daily_advert;
+  bool _daily_advert_sent;
 };
 
 const char* clockSourceName(ClockSource src);

@@ -6,6 +6,7 @@ namespace timesync {
 
 void FSTimeSync::begin(FILESYSTEM* fs) {
   _fs = fs;
+  if (!_fs->exists(TIMESYNC_PREFS_FILE)) return;
 #if defined(RP2040_PLATFORM)
   File f = _fs->open(TIMESYNC_PREFS_FILE, "r");
 #else
@@ -16,7 +17,7 @@ void FSTimeSync::begin(FILESYSTEM* fs) {
   memset(&loaded, 0, sizeof(loaded));
   size_t len = f.read((uint8_t*)&loaded, sizeof(loaded));
   f.close();
-  if (len == sizeof(loaded) && loaded.magic == TIMESYNC_PREFS_MAGIC) {
+  if (len == sizeof(loaded) && validPrefs(loaded)) {
     getPrefs() = loaded;
   }
 }

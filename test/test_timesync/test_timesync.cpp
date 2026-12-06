@@ -70,6 +70,14 @@ TEST(TimeSyncRecv, ClockInTheFutureComesBack) {
   EXPECT_EQ(-86400, sync.last_delta);
 }
 
+TEST(TimeSyncRecv, HugeStepKeepsItsSign) {
+  TimeSync sync;
+  Advert adv;
+  FakeClock clock(0);                       // an RTC that was never set
+  EXPECT_EQ(APPLIED, feed(sync, adv, 2400000000UL, clock));
+  EXPECT_GT(sync.last_delta, 0);
+}
+
 TEST(TimeSyncRecv, FloodAdvertIsIgnored) {
   TimeSync sync;
   Advert adv;
@@ -274,12 +282,57 @@ TEST(TimeSyncSend, DailyAdvertOnlyWithoutPeriodicAdverts) {
   EXPECT_TRUE(sync.dailyAdvertDue(1000 + DAILY_ADVERT_MS, CLOCK_NTP, false));
 }
 
+TEST(TimeSyncSend, DailyAdvertOnceADayWhenOwnClockFlaps) {
+  TimeSync sync;
+  EXPECT_TRUE(sync.dailyAdvertDue(1000, CLOCK_GPS, false));
+  for (uint32_t t = 60000; t < DAILY_ADVERT_MS; t += 60000) {   // fix lost and back every minute
+    EXPECT_FALSE(sync.dailyAdvertDue(t, CLOCK_NONE, false));
+    EXPECT_FALSE(sync.dailyAdvertDue(t + 1, CLOCK_GPS, false));
+  }
+  EXPECT_TRUE(sync.dailyAdvertDue(1000 + DAILY_ADVERT_MS, CLOCK_GPS, false));
+}
+
+TEST(TimeSyncSend, DailyAdvertAtOnceAfterALongPause) {
+  TimeSync sync;
+  EXPECT_TRUE(sync.dailyAdvertDue(1000, CLOCK_NTP, false));
+  // periodic adverts on for 60 days: millis() wraps meanwhile
+  for (uint32_t day = 1; day <= 60; day++) {
+    EXPECT_FALSE(sync.dailyAdvertDue(1000 + day * DAILY_ADVERT_MS, CLOCK_NTP, true));
+  }
+  EXPECT_TRUE(sync.dailyAdvertDue(1000 + 60 * DAILY_ADVERT_MS + 5, CLOCK_NTP, false));
+}
+
 TEST(TimeSyncSend, DailyAdvertSurvivesMillisWrap) {
   TimeSync sync;
   uint32_t start = 0xFFFFFFFFUL - 1000;
   EXPECT_TRUE(sync.dailyAdvertDue(start, CLOCK_GPS, false));
   EXPECT_FALSE(sync.dailyAdvertDue(start + 5000, CLOCK_GPS, false));
   EXPECT_TRUE(sync.dailyAdvertDue(start + DAILY_ADVERT_MS, CLOCK_GPS, false));
+}
+
+// ---------------------------------------------------------------- prefs from flash
+
+TEST(TimeSyncPrefs, DefaultsAndListsAreValid) {
+  TimeSync sync;
+  EXPECT_TRUE(TimeSync::validPrefs(sync.getPrefs()));
+  ASSERT_TRUE(sync.setTrustList("0102030405060708,a1b2c3d4"));
+  EXPECT_TRUE(TimeSync::validPrefs(sync.getPrefs()));
+}
+
+TEST(TimeSyncPrefs, DamagedPrefsAreRefused) {
+  TimeSync sync;
+  Prefs p = sync.getPrefs();
+  p.trusted[0].len = 200;                   // would overflow the CLI reply
+  EXPECT_FALSE(TimeSync::validPrefs(p));
+  p = sync.getPrefs();
+  p.trusted[3].len = 2;
+  EXPECT_FALSE(TimeSync::validPrefs(p));
+  p = sync.getPrefs();
+  p.enabled = 7;
+  EXPECT_FALSE(TimeSync::validPrefs(p));
+  p = sync.getPrefs();
+  p.magic = 0;
+  EXPECT_FALSE(TimeSync::validPrefs(p));
 }
 
 // ---------------------------------------------------------------- CLI
