@@ -44,7 +44,11 @@ struct Advert {
 };
 
 static Verdict feed(TimeSync& sync, Advert& adv, uint32_t ts, FakeClock& clock, ClockSource own = CLOCK_NONE,
-                    uint32_t now_ms = 1000) {
+                    uint32_t now_ms = 1000, bool trust = true) {
+  if (trust && sync.countTrusted() == 0) {   // most tests aren't about trust: list this sender
+    memcpy(sync.getPrefs().trusted[0].prefix, adv.key, TRUST_PREFIX_MAX);
+    sync.getPrefs().trusted[0].len = TRUST_PREFIX_MAX;
+  }
   return sync.onAdvert(&adv.pkt, adv.key, ts, adv.data, adv.len, clock, own, now_ms);
 }
 
@@ -182,6 +186,7 @@ TEST(TimeSyncRecv, ReplayedAdvertIsIgnored) {
 
 TEST(TimeSyncRecv, ReplayCheckIsPerSource) {
   TimeSync sync;
+  ASSERT_TRUE(sync.setTrustList("A1A1A1A1,B2B2B2B2"));
   Advert a(0xA1), b(0xB2);
   FakeClock clock(NOW - 3600);
   EXPECT_EQ(APPLIED, feed(sync, a, NOW, clock));
@@ -194,22 +199,26 @@ TEST(TimeSyncRecv, OldestSourceMakesRoom) {
   FakeClock clock(NOW);
   for (int i = 0; i <= MAX_SOURCES; i++) {   // one more than fits: source 0 is forgotten
     Advert adv(0x10 + i);
+    sync.getPrefs().trusted[0].len = 0;      // trust whoever speaks next
     feed(sync, adv, NOW + 100, clock, CLOCK_NONE, 1000 + i);
   }
   Advert first(0x10);
+  sync.getPrefs().trusted[0].len = 0;
   clock.t = NOW + 3600;
   EXPECT_EQ(APPLIED, feed(sync, first, NOW + 100, clock, CLOCK_NONE, 5000));   // no longer a replay
   Advert last(0x10 + MAX_SOURCES);
+  sync.getPrefs().trusted[0].len = 0;
   EXPECT_EQ(SKIP_REPLAY, feed(sync, last, NOW + 100, clock, CLOCK_NONE, 5001));
 }
 
 // ---------------------------------------------------------------- trust list
 
-TEST(TimeSyncTrust, EmptyListTrustsAnySource) {
+TEST(TimeSyncTrust, EmptyListTrustsNobody) {
   TimeSync sync;
-  uint8_t key[PUB_KEY_SIZE];
-  memset(key, 0x77, sizeof(key));
-  EXPECT_TRUE(sync.isTrusted(key));
+  Advert adv;
+  FakeClock clock(NOW - 3600);
+  EXPECT_EQ(SKIP_UNTRUSTED, feed(sync, adv, NOW, clock, CLOCK_NONE, 1000, false));
+  EXPECT_EQ(0, clock.sets);
 }
 
 TEST(TimeSyncTrust, ListedSourcePassesOthersDont) {
@@ -252,62 +261,126 @@ TEST(TimeSyncTrust, BadInputLeavesListUnchanged) {
 
 // ---------------------------------------------------------------- sending
 
-TEST(TimeSyncSend, FlagOnlyWithOwnClockAndWhileOn) {
+static const uint16_t S1 = FEAT1_AUTH | (1 << FEAT1_STRATUM_SHIFT);
+static uint16_t stratumFeat(int s) { return FEAT1_AUTH | (s << FEAT1_STRATUM_SHIFT); }
+
+TEST(TimeSyncSend, FlagWithOwnClockWhileOn) {
   TimeSync sync;
-  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE));
-  EXPECT_EQ(FEAT1_AUTH, sync.advertFeat1(CLOCK_NTP));
-  EXPECT_EQ(FEAT1_AUTH, sync.advertFeat1(CLOCK_GPS));
+  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE, 0));
+  EXPECT_EQ(S1, sync.advertFeat1(CLOCK_NTP, 0));
+  EXPECT_EQ(S1, sync.advertFeat1(CLOCK_GPS, 0));
   sync.getPrefs().enabled = 0;
-  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NTP));
+  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NTP, 0));
 }
 
-TEST(TimeSyncSend, FlaggedAdvertDataParsesBack) {
+TEST(TimeSyncRelay, ListenerNeverFlags) {
   TimeSync sync;
-  AdvertDataBuilder builder(ADV_TYPE_REPEATER, "observer");
-  builder.setFeat1(sync.advertFeat1(CLOCK_NTP));
-  uint8_t data[MAX_ADVERT_DATA_SIZE];
-  uint8_t len = builder.encodeTo(data);
-  AdvertDataParser parser(data, len);
-  ASSERT_TRUE(parser.isValid());
-  EXPECT_EQ(FEAT1_AUTH, parser.getFeat1());
-  EXPECT_STREQ("observer", parser.getName());
+  Advert adv;
+  FakeClock clock(NOW - 3600);
+  EXPECT_EQ(APPLIED, feed(sync, adv, NOW, clock));
+  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE, 2000));
 }
 
-TEST(TimeSyncSend, DailyAdvertOnlyWithoutPeriodicAdverts) {
+TEST(TimeSyncRelay, RelayFlagsOneStratumFurtherUntilStale) {
   TimeSync sync;
-  EXPECT_FALSE(sync.dailyAdvertDue(0, CLOCK_NTP, true));    // advert.interval > 0
-  EXPECT_FALSE(sync.dailyAdvertDue(0, CLOCK_NONE, false));  // own clock not synced
-  EXPECT_TRUE(sync.dailyAdvertDue(1000, CLOCK_NTP, false)); // first one at once
-  EXPECT_FALSE(sync.dailyAdvertDue(1000 + DAILY_ADVERT_MS - 1, CLOCK_NTP, false));
-  EXPECT_TRUE(sync.dailyAdvertDue(1000 + DAILY_ADVERT_MS, CLOCK_NTP, false));
+  sync.getPrefs().relay = 1;
+  Advert adv;                               // flag without a stratum, as meshcore-timesync 1.0 sends
+  FakeClock clock(NOW);
+  EXPECT_EQ(SKIP_CLOSE, feed(sync, adv, NOW, clock));   // a confirmation counts too
+  EXPECT_EQ(stratumFeat(2), sync.advertFeat1(CLOCK_NONE, 1000 + SYNC_VALID_MS - 1));
+  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE, 1000 + SYNC_VALID_MS));
 }
 
-TEST(TimeSyncSend, DailyAdvertOnceADayWhenOwnClockFlaps) {
+TEST(TimeSyncRelay, FollowsOnlyCloserSourcesWhileSynced) {
   TimeSync sync;
-  EXPECT_TRUE(sync.dailyAdvertDue(1000, CLOCK_GPS, false));
-  for (uint32_t t = 60000; t < DAILY_ADVERT_MS; t += 60000) {   // fix lost and back every minute
-    EXPECT_FALSE(sync.dailyAdvertDue(t, CLOCK_NONE, false));
-    EXPECT_FALSE(sync.dailyAdvertDue(t + 1, CLOCK_GPS, false));
+  sync.getPrefs().relay = 1;
+  ASSERT_TRUE(sync.setTrustList("A1A1A1A1,B2B2B2B2"));
+  Advert up(0xA1, ADV_TYPE_REPEATER, stratumFeat(2)), down(0xB2, ADV_TYPE_ROOM, stratumFeat(3));
+  FakeClock clock(NOW - 3600);
+  EXPECT_EQ(APPLIED, feed(sync, up, NOW, clock));              // we are stratum 3
+  EXPECT_EQ(SKIP_FARTHER, feed(sync, down, NOW + 60, clock));  // our own downstream
+  clock.t = NOW + 62;
+  EXPECT_EQ(SKIP_CLOSE, feed(sync, down, NOW + 61, clock, CLOCK_NONE, 1000 + SYNC_VALID_MS));
+  EXPECT_EQ(stratumFeat(4), sync.advertFeat1(CLOCK_NONE, 1000 + SYNC_VALID_MS));
+}
+
+TEST(TimeSyncRelay, ChainEndsAtMaxStratum) {
+  TimeSync sync;
+  sync.getPrefs().relay = 1;
+  Advert far(0xA1, ADV_TYPE_REPEATER, stratumFeat(MAX_STRATUM));
+  FakeClock clock(NOW - 3600);
+  EXPECT_EQ(SKIP_FARTHER, feed(sync, far, NOW, clock));
+  Advert last(0xA1, ADV_TYPE_REPEATER, stratumFeat(MAX_STRATUM - 1));
+  EXPECT_EQ(APPLIED, feed(sync, last, NOW, clock));
+  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE, 2000));
+}
+
+TEST(TimeSyncRelay, AdvertsSoonAfterHearingThenEveryInterval) {
+  TimeSync sync;
+  sync.getPrefs().relay = 1;
+  EXPECT_FALSE(sync.advertDue(0, CLOCK_NONE, 500));
+  Advert adv;
+  FakeClock clock(NOW - 3600);
+  feed(sync, adv, NOW, clock);
+  EXPECT_FALSE(sync.advertDue(1000, CLOCK_NONE, 500));
+  EXPECT_TRUE(sync.advertDue(1500, CLOCK_NONE, 500));
+  EXPECT_FALSE(sync.advertDue(1500 + 3600000UL - 1, CLOCK_NONE, 500));
+  EXPECT_TRUE(sync.advertDue(1500 + 3600000UL, CLOCK_NONE, 500));
+}
+
+TEST(TimeSyncSend, NoAdvertsCloserThanTheGapWhenTheClockFlaps) {
+  TimeSync sync;
+  EXPECT_FALSE(sync.advertDue(1000, CLOCK_GPS, 100));
+  EXPECT_TRUE(sync.advertDue(1100, CLOCK_GPS, 100));
+  for (uint32_t t = 2000; t < 1100 + MIN_GAP_MS; t += 2000) {
+    EXPECT_FALSE(sync.advertDue(t, CLOCK_NONE, 100));
+    EXPECT_FALSE(sync.advertDue(t + 1000, CLOCK_GPS, 100));
   }
-  EXPECT_TRUE(sync.dailyAdvertDue(1000 + DAILY_ADVERT_MS, CLOCK_GPS, false));
 }
 
-TEST(TimeSyncSend, DailyAdvertAtOnceAfterALongPause) {
+// ---------------------------------------------------------------- external feed
+
+TEST(TimeSyncFeed, SetTimeMakesUsASourceForAWhile) {
   TimeSync sync;
-  EXPECT_TRUE(sync.dailyAdvertDue(1000, CLOCK_NTP, false));
-  // periodic adverts on for 60 days: millis() wraps meanwhile
-  for (uint32_t day = 1; day <= 60; day++) {
-    EXPECT_FALSE(sync.dailyAdvertDue(1000 + day * DAILY_ADVERT_MS, CLOCK_NTP, true));
+  FakeClock clock(NOW - 3600);
+  char reply[160], cmd[48];
+  sprintf(cmd, "set timesync.time %lu", (unsigned long)NOW);
+  ASSERT_TRUE(sync.handleCommand(cmd, reply, clock, CLOCK_NONE, 1000));
+  EXPECT_STREQ("OK", reply);
+  EXPECT_EQ(NOW, clock.t);
+  EXPECT_EQ(S1, sync.advertFeat1(CLOCK_NONE, 2000));
+  Advert adv;
+  EXPECT_EQ(SKIP_OWN_CLOCK, feed(sync, adv, NOW + 100, clock, CLOCK_NONE, 2000));
+  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE, 1000 + FEED_VALID_MS));   // feeder stopped
+}
+
+TEST(TimeSyncFeed, BadTimeIsRefused) {
+  TimeSync sync;
+  FakeClock clock(NOW);
+  char reply[160];
+  const char* bad[] = { "set timesync.time 0", "set timesync.time abc", "set timesync.time 1767225600x",
+                        "set timesync.time 2600000000" };
+  for (int i = 0; i < 4; i++) {
+    ASSERT_TRUE(sync.handleCommand(bad[i], reply, clock, CLOCK_NONE, 0));
+    EXPECT_EQ(0, strncmp(reply, "Err", 3));
   }
-  EXPECT_TRUE(sync.dailyAdvertDue(1000 + 60 * DAILY_ADVERT_MS + 5, CLOCK_NTP, false));
+  EXPECT_EQ(0, clock.sets);
 }
 
-TEST(TimeSyncSend, DailyAdvertSurvivesMillisWrap) {
-  TimeSync sync;
-  uint32_t start = 0xFFFFFFFFUL - 1000;
-  EXPECT_TRUE(sync.dailyAdvertDue(start, CLOCK_GPS, false));
-  EXPECT_FALSE(sync.dailyAdvertDue(start + 5000, CLOCK_GPS, false));
-  EXPECT_TRUE(sync.dailyAdvertDue(start + DAILY_ADVERT_MS, CLOCK_GPS, false));
+TEST(TimeSyncCli, RelayAndInterval) {
+  SavingSync sync;
+  FakeClock clock(NOW);
+  char reply[160];
+  sync.handleCommand("set timesync.relay on", reply, clock, CLOCK_NONE, 0);
+  sync.handleCommand("get timesync.relay", reply, clock, CLOCK_NONE, 0);
+  EXPECT_STREQ("> on", reply);
+  sync.handleCommand("set timesync.interval 9", reply, clock, CLOCK_NONE, 0);
+  EXPECT_EQ(0, strncmp(reply, "Err", 3));
+  sync.handleCommand("set timesync.interval 120", reply, clock, CLOCK_NONE, 0);
+  sync.handleCommand("get timesync.interval", reply, clock, CLOCK_NONE, 0);
+  EXPECT_STREQ("> 120", reply);
+  EXPECT_EQ(2, sync.saves);
+  EXPECT_TRUE(TimeSync::validPrefs(sync.getPrefs()));
 }
 
 // ---------------------------------------------------------------- prefs from flash
@@ -339,7 +412,8 @@ TEST(TimeSyncPrefs, DamagedPrefsAreRefused) {
 
 static bool cli(TimeSync& sync, const char* cmd, char* reply, ClockSource own = CLOCK_NONE, uint32_t now_ms = 0) {
   reply[0] = 0;
-  return sync.handleCommand(cmd, reply, own, now_ms);
+  static FakeClock unused(NOW);
+  return sync.handleCommand(cmd, reply, unused, own, now_ms);
 }
 
 TEST(TimeSyncCli, OnOffSavesAndReads) {
@@ -378,18 +452,18 @@ TEST(TimeSyncCli, StatusBeforeAndAfterAnAdjustment) {
   TimeSync sync;
   char reply[160];
   ASSERT_TRUE(cli(sync, "timesync", reply, CLOCK_NONE));
-  EXPECT_STREQ("TimeSync: on, own clock: none, trust: any\nLast: -none-\nAdj: 0", reply);
+  EXPECT_STREQ("TimeSync: on, relay: off, own clock: none, trust: 0\nStratum: -, interval: 60m\nLast: -none-\nAdj: 0", reply);
 
   Advert adv(0xA1);
   FakeClock clock(NOW + 125);
   ASSERT_EQ(APPLIED, feed(sync, adv, NOW, clock, CLOCK_NONE, 10000));
   ASSERT_TRUE(cli(sync, "timesync", reply, CLOCK_NONE, 350000));
-  EXPECT_STREQ("TimeSync: on, own clock: none, trust: any\nLast: A1A1A1A1 -125s, 340s ago\nAdj: 1", reply);
+  EXPECT_STREQ("TimeSync: on, relay: off, own clock: none, trust: 1\nStratum: 2, interval: 60m\nLast: A1A1A1A1 -125s, 340s ago\nAdj: 1", reply);
   EXPECT_LT(strlen(reply), 160u);
 
   sync.setTrustList("11111111,22222222");
   ASSERT_TRUE(cli(sync, "timesync", reply, CLOCK_NTP, 350000));
-  EXPECT_EQ(0, strncmp(reply, "TimeSync: on, own clock: ntp, trust: 2\n", 39));
+  EXPECT_EQ(0, strncmp(reply, "TimeSync: on, relay: off, own clock: ntp, trust: 2\n", 51));
 }
 
 TEST(TimeSyncCli, OtherCommandsAreNotOurs) {

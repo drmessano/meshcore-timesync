@@ -18,7 +18,7 @@ class FSTimeSync : public TimeSync {
   FILESYSTEM* _fs;
 public:
   FSTimeSync() : _fs(NULL) { }
-  /** \brief  loads the settings; a missing or foreign file leaves the defaults (on, trust any) */
+  /** \brief  loads the settings; a missing or foreign file leaves the defaults (on, trust nobody) */
   void begin(FILESYSTEM* fs);
 protected:
   void savePrefs() override;
