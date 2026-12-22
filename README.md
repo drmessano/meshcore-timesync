@@ -49,7 +49,7 @@ tools/timesync_feed.py --node /dev/cu.usbserial-0001 --clock-port /dev/cu.usbser
 
 The tool sends the time every 15 minutes. If it stops, the node stops flagging after an hour.
 
-The serial default is NMEA RMC, which is used only while its status is `A` (receiver locked). On a Masterclock NTP100 with the GPS option, enable only RMC under Output Control > NMEA; the port is 9600 8N1 at RS-232 levels, so use a USB-to-RS-232 adapter. ZDA (`--format zda`) is sent by that unit even without lock, so prefer RMC. To find how late in the second the line starts, run `--clock-port PORT --calibrate-ntp HOST` and pass the result as `--line-offset-ms`.
+Any clock or GPS receiver that sends NMEA over serial will do. The default sentence is RMC, which is used only while its status is `A` (receiver locked). ZDA (`--format zda`) has no lock flag, so prefer RMC. Set `--clock-baud` to match the device, and use a USB adapter for its signal level (RS-232 or TTL). To find how late in the second the line starts, run `--clock-port PORT --calibrate-ntp HOST` and pass the result as `--line-offset-ms`.
 
 ## Known limits
 

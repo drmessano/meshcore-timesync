@@ -9,11 +9,10 @@ node stops flagging after an hour.
   # from an NTP server
   timesync_feed.py --node /dev/cu.usbserial-0001 --ntp 192.168.1.5
 
-  # from a serial clock that sends NMEA RMC at 9600 baud (e.g. Masterclock NTP100 with the GPS option,
-  # with only RMC ticked under Output Control > NMEA)
+  # from a clock or GPS receiver that sends NMEA RMC over serial, here at 9600 baud
   timesync_feed.py --node /dev/cu.usbserial-0001 --clock-port /dev/cu.usbserial-FTDI --clock-baud 9600
 
-  # measure how late after the stated second the NMEA line really starts, using the clock's own NTP service
+  # measure how late after the stated second the NMEA line really starts, using an NTP server
   timesync_feed.py --clock-port /dev/cu.usbserial-FTDI --calibrate-ntp 192.168.1.5
 
 Requires Python 3.8+. Talking to serial ports needs pyserial (pip install pyserial); parsing and NTP do not.
@@ -137,7 +136,7 @@ def parse_nmea_rmc(line):
 
 
 def parse_nmea(line):
-    """Either a ZDA (what Masterclock NTP100 sends) or an RMC sentence."""
+    """Either a ZDA or an RMC sentence."""
     t = parse_nmea_zda(line)
     return t if t is not None else parse_nmea_rmc(line)
 
@@ -263,7 +262,7 @@ def build_parser():
     p.add_argument("--latency-ms", type=float, default=0.0,
                    help="delay between writing the command and the node applying it (USB-serial + node loop); added to the time sent")
     p.add_argument("--calibrate-ntp", metavar="HOST", help="with --clock-port: measure --line-offset-ms by comparing the clock's lines "
-                   "with this NTP server (use the clock's own NTP service) and exit")
+                   "with this NTP server and exit")
     p.add_argument("--calibrate-lines", type=int, default=30, help="lines to average for --calibrate-ntp")
     p.add_argument("--once", action="store_true", help="set the time once and exit")
     p.add_argument("--dry-run", action="store_true", help="read the source and print, do not touch the node")
