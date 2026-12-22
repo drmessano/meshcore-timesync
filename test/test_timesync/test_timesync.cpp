@@ -465,7 +465,7 @@ TEST(TimeSyncCli, StatusBeforeAndAfterAnAdjustment) {
   TimeSync sync;
   char reply[160];
   ASSERT_TRUE(cli(sync, "timesync", reply, CLOCK_NONE));
-  EXPECT_STREQ("TimeSync: on, relay: off, own clock: none, trust: 0\nStratum: -, interval: 60m\nLast: -none-\nAdj: 0", reply);
+  EXPECT_STREQ("TimeSync: on, relay: off, own clock: none, trust: 0\nStratum: freewheeling, interval: 60m\nLast: -none-\nAdj: 0", reply);
 
   Advert adv(0xA1);
   FakeClock clock(NOW + 125);

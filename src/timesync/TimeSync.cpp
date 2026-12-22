@@ -235,7 +235,7 @@ void TimeSync::formatStatus(char* reply, ClockSource own, uint32_t now_ms) const
   ClockSource src = effectiveSource(own, now_ms);
   int len = sprintf(reply, "TimeSync: %s, relay: %s, own clock: %s, trust: %d\n", _prefs.enabled ? "on" : "off",
                     _prefs.relay ? "on" : "off", clockSourceName(src), countTrusted());
-  char stratum[4] = "-";
+  char stratum[16] = "freewheeling";
   if (src != CLOCK_NONE) strcpy(stratum, "1");
   else if (isSynced(now_ms)) sprintf(stratum, "%u", _stratum);
   len += sprintf(&reply[len], "Stratum: %s, interval: %um\n", stratum, intervalMinutes());
