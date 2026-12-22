@@ -354,6 +354,19 @@ TEST(TimeSyncFeed, SetTimeMakesUsASourceForAWhile) {
   EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE, 1000 + FEED_VALID_MS));   // feeder stopped
 }
 
+TEST(TimeSyncFeed, RefusedWhileGpsOrNtpHasTheClock) {
+  TimeSync sync;
+  FakeClock clock(NOW - 3600);
+  char reply[160], cmd[48];
+  sprintf(cmd, "set timesync.time %lu", (unsigned long)NOW);
+  ASSERT_TRUE(sync.handleCommand(cmd, reply, clock, CLOCK_GPS, 1000));
+  EXPECT_STREQ("Err - the clock is already set by gps", reply);
+  ASSERT_TRUE(sync.handleCommand(cmd, reply, clock, CLOCK_NTP, 1000));
+  EXPECT_STREQ("Err - the clock is already set by ntp", reply);
+  EXPECT_EQ(0, clock.sets);
+  EXPECT_EQ(0, sync.advertFeat1(CLOCK_NONE, 2000));   // the refused feed made no source
+}
+
 TEST(TimeSyncFeed, BadTimeIsRefused) {
   TimeSync sync;
   FakeClock clock(NOW);

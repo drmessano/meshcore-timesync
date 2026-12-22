@@ -290,7 +290,9 @@ bool TimeSync::handleCommand(const char* command, char* reply, mesh::RTCClock& r
   } else if (strncmp(command, "set timesync.time ", 18) == 0) {
     char* end;
     unsigned long epoch = strtoul(&command[18], &end, 10);
-    if (end != &command[18] && *end == 0 && epoch >= MIN_EPOCH && epoch < MAX_EPOCH) {
+    if (own != CLOCK_NONE) {   // GPS or NTP ranks above a fed time
+      sprintf(reply, "Err - the clock is already set by %s", clockSourceName(own));
+    } else if (end != &command[18] && *end == 0 && epoch >= MIN_EPOCH && epoch < MAX_EPOCH) {
       rtc.setCurrentTime(epoch);
       _fed = true;
       _fed_ms = now_ms;

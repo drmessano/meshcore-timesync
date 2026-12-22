@@ -94,7 +94,7 @@ timesync::FSTimeSync time_sync;
 | `get timesync.trust` | trusted keys, or `none` |
 | `set timesync.trust <hex>[,<hex>...]` | up to 8 public key prefixes of 8-16 hex chars, or whole 64-char keys |
 | `set timesync.trust none` | trust nobody (the default) |
-| `set timesync.time <unix seconds>` | set the clock and act as a source for one hour |
+| `set timesync.time <unix seconds>` | set the clock and act as a source for one hour; refused while GPS or NTP has the clock |
 
 ## Files
 
